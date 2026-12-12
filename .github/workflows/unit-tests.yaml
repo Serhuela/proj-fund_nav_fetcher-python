@@ -19,16 +19,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preparar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+
       - name: Ejecutar las pruebas unitarias
         shell: bash
+        env:
+          APP_ENV: development
         run: |
-          python_version=$(< .python-version)
-          # El daemon del host no comparte el directorio de trabajo del runner.
-          git archive --format=tar HEAD |
-            docker run --rm -i --workdir /app --env APP_ENV=development \
-              "python:${python_version}-slim" sh -ec '
-                tar -xf -
-                python -m pip install --upgrade pip
-                python -m pip install -e . --group dev
-                python -m pytest tests/unitarios
-              '
+          test_env=$(mktemp -d "$RUNNER_TEMP/unit-tests.XXXXXX")
+          trap 'rm -rf -- "$test_env"' EXIT
+          python -m venv "$test_env"
+          "$test_env/bin/python" -m pip install --upgrade pip
+          "$test_env/bin/python" -m pip install . --group dev
+          "$test_env/bin/python" -m pytest tests/unitarios
