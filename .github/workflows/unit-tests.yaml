@@ -11,25 +11,24 @@ permissions:
 
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: bigoci
     timeout-minutes: 10
-    env:
-      APP_ENV: development
     steps:
       - name: Obtener el código
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Preparar Python
-        uses: actions/setup-python@v7
-        with:
-          python-version-file: .python-version
-
-      - name: Instalar el proyecto y las dependencias de pruebas
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e . --group dev
-
       - name: Ejecutar las pruebas unitarias
-        run: python -m pytest tests/unitarios
+        shell: bash
+        run: |
+          python_version=$(< .python-version)
+          # El daemon del host no comparte el directorio de trabajo del runner.
+          git archive --format=tar HEAD |
+            docker run --rm -i --workdir /app --env APP_ENV=development \
+              "python:${python_version}-slim" sh -ec '
+                tar -xf -
+                python -m pip install --upgrade pip
+                python -m pip install -e . --group dev
+                python -m pytest tests/unitarios
+              '
