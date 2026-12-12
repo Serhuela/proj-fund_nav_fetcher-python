@@ -1,16 +1,23 @@
-"""Verifica code/services/data_service.py con PostgreSQL simulado en dos bloques.
+"""Verifica code/services/data_service.py con PostgreSQL simulado.
 
 Resolver asociaciones: traducción en bloque y rechazo de referencias ausentes.
 Importar ficheros: rechazo de estructuras inválidas antes de acceder a datos.
+También comprueba la correspondencia del fondo y divisa y el resultado del
+guardado de valoraciones nuevas o existentes.
 La carga válida y su reversión se verifican en integración. Quedan fuera la
 lectura de ficheros, el SQL real, las reglas de los repositorios y los logs.
 """
 
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from unittest.mock import Mock
 
 import pytest
 
 from database.postgres import Postgres
+from models.fund import Fund
+from models.fund_source import FundSource
+from models.nav_quote import NavQuote
 from services.data_service import DataService
 
 
@@ -121,3 +128,76 @@ def test_rejects_invalid_import_before_accessing_data(service, table, columns, r
     with pytest.raises(ValueError):
         data.import_catalog(table, columns, rows)
     assert postgres.mock_calls == []
+
+
+@pytest.mark.parametrize("invalid_field", ["isin", "currency", "association"])
+def test_no_guarda_una_valoracion_que_no_corresponde_al_fondo(service, invalid_field):
+    """Evita atribuir un dato a otro fondo, divisa o ruta antes de escribir.
+
+    Args:
+        service: Servicio y conexión simulada.
+        invalid_field: Correspondencia que no cumple la valoración recibida.
+    """
+
+
+    data, postgres = service
+    fund = Fund(1, "ES0152769032", "Prueba", "EUR")
+    association = FundSource(10, 2 if invalid_field == "association" else 1, 20)
+    quote = NavQuote(
+        "ES0123456789" if invalid_field == "isin" else fund.isin,
+        Decimal("44.934900"), date(2026, 10, 16),
+        "USD" if invalid_field == "currency" else "EUR",
+        datetime(2026, 10, 20, tzinfo=timezone.utc),
+    )
+
+    with pytest.raises(ValueError):
+        data.save_nav(fund, association, quote)
+
+    assert postgres.mock_calls == []
+
+
+@pytest.mark.parametrize("existing_value", [
+    pytest.param(None, id="valoracion_nueva"),
+    pytest.param(Decimal("44.934900"), id="existente_con_el_mismo_valor"),
+    pytest.param(Decimal("44.934901"), id="existente_con_otro_valor"),
+])
+def test_guardado_informa_si_inserta_o_si_la_fecha_ya_existia(service, existing_value):
+    """Informa de una inserción solo si fondo y fecha no estaban guardados.
+
+    Una valoración existente devuelve False aunque su valor sea diferente
+    del recibido. La conservación real de filas se comprueba en integración.
+
+    Args:
+        service: Servicio y conexión simulada.
+        existing_value: Valor ya guardado, o None si la valoración es nueva.
+    """
+    data, postgres = service
+    fund = Fund(1, "ES0152769032", "Prueba", "EUR")
+    association = FundSource(10, 1, 20)
+    nav = NavQuote(
+        fund.isin,
+        Decimal("44.934900"),
+        date(2026, 10, 16),
+        fund.currency,
+        datetime(2026, 10, 20, tzinfo=timezone.utc),
+    )
+    if existing_value is None:
+        # INSERT RETURNING devuelve una fila cuando añade la valoración.
+        postgres.execute.return_value = {"fund_id": fund.id}
+    else:
+        # El INSERT no añade una fila y la consulta devuelve la ya existente.
+        postgres.execute.side_effect = [
+            None,
+            {
+                "fund_id": fund.id,
+                "nav_date": nav.nav_date,
+                "nav_value": existing_value,
+                "fund_source_id": association.id,
+                "fetched_at": datetime(2026, 10, 19, tzinfo=timezone.utc),
+            },
+        ]
+
+    inserted = data.save_nav(fund, association, nav)
+
+    assert inserted is (existing_value is None)
+    postgres.commit.assert_called_once()

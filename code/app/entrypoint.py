@@ -1,4 +1,4 @@
-"""Container entry point."""
+"""Punto de entrada del contenedor para el arranque compartido de la aplicación."""
 
 from app.application import run
 

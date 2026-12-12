@@ -24,7 +24,7 @@ namespaces = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["*_test.py"]
-markers = ["integration: pruebas que conectan con PostgreSQL de desarrollo"]
+markers = ["integration: pruebas que conectan con servicios externos (PostgreSQL de desarrollo o Quefondos)"]
 pythonpath = ["code"]
 addopts = [
     "--import-mode=importlib",

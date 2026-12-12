@@ -9,15 +9,17 @@ default:
     connect_timeout: 10
     sslmode: require
     schema: nav
-  collection:
-    # Tiempo entre rondas de recogida: una hora.
-    interval_seconds: 3600
-    # Espera antes de reintentar una consulta fallida.
-    retry_delay_seconds: 60
 
 development:
   database:
     name: psql_ddbb_dev_fund_nav
+  collection:
+    # Espera después de cada ronda de recogida, en segundos.
+    interval_seconds: 5
 
 production:
+  database:
     name: psql_ddbb_pro_fund_nav
+  collection:
+    # Seis horas entre el fin de una ronda y el inicio de la siguiente.
+    interval_seconds: 21600

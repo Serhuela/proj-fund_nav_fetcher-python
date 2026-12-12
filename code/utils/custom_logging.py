@@ -26,5 +26,12 @@ logging.basicConfig(
 
 
 def get_logger(name: str) -> logging.Logger:
-    """Devuelve el logger identificado por name con la configuración compartida."""
+    """Devuelve un logger con la configuración compartida del proceso.
+
+    Args:
+        name: Nombre del módulo o componente; normalmente se pasa __name__.
+
+    Returns:
+        Logger identificado por ese nombre, con nivel y salida comunes.
+    """
     return logging.getLogger(name)

@@ -5,6 +5,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from database.postgres import Postgres
+from models.collection_target import CollectionTarget
+from models.fund import Fund
+from models.fund_nav import FundNav
+from models.fund_source import FundSource
+from models.nav_quote import NavQuote
 from repositories.data_sources_repository import DataSourcesRepository
 from repositories.fund_navs_repository import FundNavsRepository
 from repositories.fund_sources_repository import FundSourcesRepository
@@ -55,6 +60,80 @@ class DataService:
             self._fund_sources.TABLE_NAME: self._fund_sources,
             self._fund_navs.TABLE_NAME: self._fund_navs,
         }
+
+    def get_collection_targets(self) -> tuple[CollectionTarget, ...]:
+        """Obtiene el catálogo de recogida y termina la transacción de lectura.
+
+        Con autocommit=False, Psycopg abre una transacción incluso al ejecutar
+        un SELECT. El commit cierra esa lectura antes de consultar las webs;
+        no guarda datos nuevos. Si falla, rollback recupera la conexión.
+
+        Returns:
+            Fondos y rutas activos, ordenados, con la última fecha guardada.
+
+        Raises:
+            psycopg.Error: Si falla la consulta; revierte la transacción.
+        """
+        try:
+            targets = self._funds.get_collection_targets()
+            # Cerramos la transacción de lectura antes de las consultas HTTP.
+            self._postgres.commit()
+        except Exception:
+            self._postgres.rollback()
+            raise
+        return targets
+
+    def save_nav(self, fund: Fund, association: FundSource, quote: NavQuote) -> bool:
+        """Guarda una valoración nueva conservando las filas ya existentes.
+
+        Si una fecha guardada presenta un valor distinto, registra la
+        discrepancia sin cambiar su valor, procedencia ni instante de recogida.
+
+        Args:
+            fund: Fondo al que debe corresponder la valoración externa.
+            association: Ruta de la que procede el dato.
+            quote: Valoración publicada, con precisión decimal y recogida UTC.
+
+        Returns:
+            True si se inserta; False si fondo y fecha ya estaban guardados.
+
+        Raises:
+            ValueError: Si el ISIN, la divisa o la asociación no corresponden
+                al fondo, o el instante de recogida no tiene zona horaria.
+            psycopg.Error: Si falla la persistencia; revierte la transacción.
+        """
+        if quote.isin != fund.isin or quote.currency != fund.currency:
+            raise ValueError("La valoración no corresponde al ISIN y divisa del fondo.")
+        if association.fund_id != fund.id:
+            raise ValueError("La asociación no pertenece al fondo de la valoración.")
+        nav = FundNav(
+            fund_id=fund.id,
+            nav_date=quote.nav_date,
+            nav_value=quote.nav_value,
+            fund_source_id=association.id,
+            fetched_at=quote.fetched_at,
+        )
+        try:
+            inserted = self._fund_navs.insert_if_absent(nav)
+            existing = None if inserted else self._fund_navs.find(fund.id, nav.nav_date)
+            self._postgres.commit()
+        except Exception:
+            self._postgres.rollback()
+            raise
+
+        if inserted:
+            logger.info(f"Guardado {fund.isin}: {nav.nav_date}, {nav.nav_value} {fund.currency}.")
+        elif existing is not None and existing.nav_value != nav.nav_value:
+            logger.warning(
+                f"Discrepancia en {fund.isin}, {nav.nav_date}: ya exixtía "
+                f"{existing.nav_value}, recibido {nav.nav_value}. Se conserva el existente."
+            )
+        else:
+            logger.info(
+                f"Sin cambios para {fund.isin}: {nav.nav_date}, "
+                f"{nav.nav_value} {fund.currency}; la valoración ya está guardada."
+            )
+        return inserted
 
     def import_catalog(
         self,

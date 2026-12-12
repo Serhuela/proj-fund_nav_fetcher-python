@@ -4,12 +4,14 @@ Estas convenciones se aplican a todo el repositorio.
 
 ## Comunicación
 
+- Las respuestas al usuario y los textos generados para él, incluidos documentación y planes, deben ser breves, concretos y limitarse a lo necesario. Evitar parrafadas y ampliar solo cuando lo pida. Esta restricción afecta al contenido entregado, no a la profundidad del análisis interno.
 - Al explicar código o diseño, empezar con una visión general breve y concreta: propósito y responsabilidades principales. Desarrollar los detalles cuando el usuario los pida.
 
 
 ## Restricciones obligatorias de Git y GitHub
 
 - El agente solo puede realizar operaciones de lectura en Git y GitHub.
+- Los cambios en stage ya han sido aprobados personalmente por el usuario. Los cambios fuera de stage, incluidos los ficheros nuevos, están pendientes de su revisión personal antes de incorporarlos al stage y hacer commit. Las revisiones de cambios pendientes se limitan a estos últimos, salvo petición expresa.
 - Está prohibido crear, editar, eliminar o modificar cualquier contenido o estado en GitHub, aunque la CLI `gh` esté instalada y autenticada. Esta restricción se aplica también a las API, MCP, interfaces web y cualquier otra herramienta.
 - Está prohibido ejecutar operaciones de Git que modifiquen el estado local o remoto, incluidos `git add`, `git commit`, `git pull`, `git push`, `git fetch`, `git merge`, `git rebase`, `git checkout`, `git switch`, `git reset`, `git stash`, `git clean`, `git config` y la creación o eliminación de ramas o etiquetas.
 - Solo se permiten consultas de lectura, como `git status`, `git diff`, `git log`, `git show` y consultas de GitHub que no produzcan cambios.

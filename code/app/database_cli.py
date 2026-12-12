@@ -54,7 +54,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _connect(prefix: str, schema: str | None) -> tuple[Postgres, str]:
-    """Conecta solo a desarrollo usando explícitamente el rol solicitado."""
+    """Conecta solo a desarrollo usando explícitamente el rol solicitado.
+
+    Args:
+        prefix: Prefijo BBDD_BOT o BBDD_DEPLOY de las variables de credenciales.
+        schema: Esquema solicitado; si es None, se obtiene de la configuración.
+
+    Returns:
+        Conexión abierta y esquema validado; el llamador debe cerrar la conexión.
+
+    Raises:
+        ValueError: Si el entorno, la base o el esquema no están admitidos.
+        utils.configuration.ConfigurationError: Si faltan parámetros o son inválidos.
+        OSError: Si no se puede leer el fichero de configuración.
+        psycopg.Error: Si no puede abrirse la conexión PostgreSQL.
+    """
     config = Configuration()
     if config.environment != Environment.DEVELOPMENT:
         raise ValueError("Estos comandos solo admiten APP_ENV=development.")
@@ -82,7 +96,18 @@ def _connect(prefix: str, schema: str | None) -> tuple[Postgres, str]:
 
 
 def _confirm(schema: str, action: str) -> bool:
-    """Exige escribir el destino completo antes de limpiar objetos o filas."""
+    """Exige escribir el destino completo antes de limpiar objetos o filas.
+
+    Args:
+        schema: Esquema de desarrollo que se muestra como destino.
+        action: Descripción de la operación que se solicita confirmar.
+
+    Returns:
+        True si se escribe exactamente el destino; False si no coincide.
+
+    Raises:
+        EOFError: Si se cierra la entrada antes de recibir la confirmación.
+    """
     target = f"{DEVELOPMENT_DATABASE}.{schema}"
     logger.info(f"{action} Destino: {target}.")
     if input(f"Escribe {target} para confirmar: ") != target:

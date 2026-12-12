@@ -38,7 +38,17 @@ class Configuration:
     """
 
     def __init__(self, path: str | Path | None = None) -> None:
-        """Lee el YAML y combina default con el entorno indicado por APP_ENV."""
+        """Lee el YAML y combina default con el entorno indicado por APP_ENV.
+
+        Args:
+            path: Ruta explícita; si es None, usa APP_CONFIG_FILE o el YAML
+                incluido junto al módulo. Las rutas relativas parten del cwd.
+
+        Raises:
+            OSError: Si no puede leerse el fichero.
+            UnicodeError: Si su contenido no puede decodificarse como UTF-8.
+            ConfigurationError: Si el YAML o el entorno no son válidos.
+        """
         selected_path = path if path is not None else os.environ.get(
             "APP_CONFIG_FILE", Path(__file__).with_name("config.yaml")
         )
@@ -69,7 +79,16 @@ class Configuration:
 
     @classmethod
     def _merge(cls, base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
-        """Devuelve una combinación recursiva sin modificar los mapas originales."""
+        """Combina mapas de parámetros dando prioridad al perfil activo.
+
+        Args:
+            base: Valores comunes o combinación previa de parámetros.
+            overrides: Valores que sustituyen a base, combinando los mapas anidados.
+
+        Returns:
+            Mapa combinado sin modificar los argumentos; los valores que no se
+            combinan se conservan sin realizar una copia profunda.
+        """
         result = dict(base)
         for key, value in overrides.items():
             if isinstance(result.get(key), dict) and isinstance(value, dict):

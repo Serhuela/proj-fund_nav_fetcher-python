@@ -1,46 +1,16 @@
 # Pruebas
 
-Pruebas automatizadas para verificar el comportamiento del código del proyecto.
+Pruebas automatizadas para verificar el comportamiento de la aplicación.
 
-Las pruebas conservan el nombre del fichero de código y añaden `_test`.
-Se organizan por tipo de prueba, replicando las carpetas de `code/`.
+## Organización
 
-Las pruebas unitarias usan dobles para aislar el acceso a datos; las de
-integración comprueban el comportamiento contra PostgreSQL con tablas temporales.
+- `unitarios/`: pruebas con dependencias aisladas.
+- `integracion/`: pruebas de colaboración con sistemas externos.
 
-Desde la raíz, con el entorno ya preparado:
+Ambas replican la estructura de `code/`. Los ficheros añaden `_test` al nombre
+del módulo probado; los datos de prueba se guardan en `fixtures/` junto a sus tests.
 
-```bash
-python -m pytest
-```
+## Ejecución
 
-Para una ejecución sencilla sin paralelismo ni informes de cobertura:
-
-```bash
-python -m pytest -o addopts='' --import-mode=importlib -m 'not integration'
-```
-
-La integración usa `Configuration`: los parámetros de `code/utils/config.yaml`
-y sus sobrescrituras de entorno. Carga `BBDD_BOT_USERNAME` y `BBDD_BOT_PASSWORD`
-en el entorno siguiendo la [gestión de credenciales](../ops/dev/credentials/gestion_credenciales.md#cargar-credenciales).
-El rol necesita permiso `TEMPORARY` en la base de desarrollo.
-
-La fixture `empty_postgres` abre una conexión sin crear tablas de prueba. La fixture
-`postgres_with_tables_in_temporary_schema` se apoya en ella y prepara las tablas
-`funds`, `data_sources`, `fund_sources` y `fund_navs` vacías en el esquema temporal
-de la conexión. Cada test solicita el escenario que necesita y añade expresamente
-sus propios datos.
-
-Para incluir también la integración:
-
-```bash
-APP_ENV=development python -m pytest -m ''
-```
-
-Para ejecutar solo la integración, usa `APP_ENV=development python -m pytest -m integration`.
-La preparación rechaza cualquier entorno distinto de `development` y cualquier
-base distinta de `psql_ddbb_dev_fund_nav`. La configuración incompleta y los errores
-de conexión hacen fallar la preparación de las pruebas; no se omiten.
-
-Cada prueba usa su propia conexión y tablas temporales que se eliminan al cerrarla;
-no modifica tablas permanentes. No necesita que el esquema de la aplicación esté desplegado.
+Consulta los comandos y requisitos en la
+[guía de desarrollo](../ops/guia_desarrollo.md#ejecutar-las-pruebas).

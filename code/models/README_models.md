@@ -1,8 +1,15 @@
 # Objetos de datos
 
-Dataclasses inmutables de fondos (`Fund`), proveedores (`DataSource`), asociaciones
-(`FundSource`) y valores liquidativos (`FundNav`). Representan los datos del modelo,
-sin ejecutar consultas ni escrituras.
+Objetos de datos inmutables que circulan entre los componentes de la aplicación.
+No son clases abstractas: representan información sin consultar proveedores ni
+acceder a la base de datos. Ese comportamiento corresponde a los recolectores,
+servicios y repositorios.
 
+- **Catálogo:** `Fund` (fondo), `DataSource` (proveedor) y `FundSource`
+  (ruta del fondo en el proveedor).
+- **Recogida:** `CollectionSource` (ruta con su proveedor) y `CollectionTarget`
+  (fondo, rutas disponibles y última fecha guardada).
+- **Valoraciones:** `NavQuote` (dato recibido del proveedor, sin IDs de base de
+  datos) y `FundNav` (valoración identificada para persistencia).
 
-`CollectionTarget` agrupa un fondo, sus rutas `CollectionSource` y la última fecha para la que se ha recogido información de NAV.
+Los campos y las reglas de cada objeto se documentan en su código.

@@ -1,4 +1,4 @@
-"""Development entry point."""
+"""Punto de entrada de desarrollo para el arranque compartido de la aplicación."""
 
 from app.application import run
 
