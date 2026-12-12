@@ -1,6 +1,6 @@
 """Pruebas unitarias de code/nav_crawlers/nav_crawler.py.
 
-Exige seleccionar por fecha, incluir el límite solicitado y conservar el dato
+Exige excluir fechas futuras, incluir el límite solicitado y conservar el dato
 obtenido. Distingue una búsqueda sin resultados de una obtención fallida.
 Usa un proveedor simulado; no cubre HTTP, parseo HTML ni persistencia.
 """
@@ -102,6 +102,26 @@ def test_consulta_historica_selecciona_la_fecha_mas_reciente_hasta_el_limite(
         assert quote.isin == ISIN
         assert quote.currency == "EUR"
         assert quote.fetched_at == FETCHED_AT
+
+
+def test_descarta_fechas_posteriores_al_dia_de_recogida_utc() -> None:
+    """Ambas consultas admiten el día de recogida aunque exista un punto posterior."""
+    valid = NavQuote(ISIN, Decimal("45"), date(2026, 10, 18), "EUR", FETCHED_AT)
+    future = NavQuote(ISIN, Decimal("46"), date(2026, 10, 19), "EUR", FETCHED_AT)
+    crawler = _StubCrawler((future, valid))
+
+    assert crawler.get_latest_nav(ISIN) == valid
+    assert crawler.get_nav_on_or_before(ISIN, future.nav_date) == valid
+
+
+def test_serie_solo_con_fechas_futuras_no_ofrece_valoraciones() -> None:
+    """Una fecha futura no se devuelve aunque coincida con el límite solicitado."""
+    future = NavQuote(ISIN, Decimal("46"), date(2026, 10, 19), "EUR", FETCHED_AT)
+    crawler = _StubCrawler((future,))
+
+    with pytest.raises(ValueError):
+        crawler.get_latest_nav(ISIN)
+    assert crawler.get_nav_on_or_before(ISIN, future.nav_date) is None
 
 
 def test_serie_vacia_falla_para_latest_y_no_tiene_resultado_historico() -> None:

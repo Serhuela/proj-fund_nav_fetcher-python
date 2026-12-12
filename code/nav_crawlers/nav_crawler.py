@@ -11,7 +11,8 @@ class NavCrawler(ABC):
 
     Cada proveedor implementa únicamente _fetch_data para consultar su fuente y
     devolver una tupla de NavQuote. Los métodos públicos seleccionan y devuelven
-    uno de esos objetos. No realizan escrituras ni planifican ejecuciones.
+    uno de esos objetos, sin admitir fechas posteriores al día de recogida UTC.
+    No realizan escrituras ni planifican ejecuciones.
     """
 
     def get_latest_nav(self, isin: str, *, timeout: float = 30.0) -> NavQuote:
@@ -31,9 +32,10 @@ class NavCrawler(ABC):
             UnicodeError: Si no se puede decodificar la respuesta del proveedor.
         """
         quotes = self._fetch_data(isin, timeout=timeout)
-        if not quotes:
+        latest = self._select_latest(quotes)
+        if latest is None:
             raise ValueError("El proveedor no ofrece valoraciones válidas.")
-        return max(quotes, key=lambda quote: quote.nav_date)
+        return latest
 
     def get_nav_on_or_before(
         self, isin: str, target_date: date, *, timeout: float = 30.0
@@ -61,14 +63,26 @@ class NavCrawler(ABC):
         if not isinstance(target_date, date) or isinstance(target_date, datetime):
             raise ValueError("La fecha límite debe ser un date, sin hora.")
         quotes = self._fetch_data(isin, timeout=timeout)
-        quotes_on_or_before_date = [
-            quote for quote in quotes if quote.nav_date <= target_date
+        return self._select_latest(quotes, target_date)
+
+    @staticmethod
+    def _select_latest(
+        quotes: tuple[NavQuote, ...], target_date: date = date.max
+    ) -> NavQuote | None:
+        """Selecciona la fecha más reciente hasta el día de recogida UTC inclusive.
+
+        Args:
+            quotes: Valoraciones con instante de recogida en UTC.
+            target_date: Límite adicional inclusivo para consultas históricas.
+
+        Returns:
+            Última valoración admisible o None si no hay ninguna.
+        """
+        candidates = [
+            quote for quote in quotes
+            if quote.nav_date <= target_date and quote.nav_date <= quote.fetched_at.date()
         ]
-        return max(
-            quotes_on_or_before_date,
-            key=lambda quote: quote.nav_date,
-            default=None,
-        )
+        return max(candidates, key=lambda quote: quote.nav_date, default=None)
 
     @abstractmethod
     def _fetch_data(self, isin: str, *, timeout: float = 30.0) -> tuple[NavQuote, ...]:

@@ -7,8 +7,9 @@ renovación del catálogo y parada entre consultas. No prueba HTTP, SQL ni esper
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from http.client import IncompleteRead
 from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -148,6 +149,39 @@ def test_si_un_fondo_no_tiene_datos_continua_con_el_siguiente(scenario):
     collector.collect_once()
 
     data.save_nav.assert_called_once_with(other, other_source.association, other_quote)
+
+
+def test_una_respuesta_http_incompleta_no_interrumpe_la_ronda(scenario, caplog):
+    """Registra el fallo, guarda otro fondo y vuelve a consultar el primero.
+
+    Args:
+        scenario: Recolector con proveedores y persistencia simulados.
+        caplog: Captura de los avisos emitidos durante la recogida.
+    """
+    data, first, _, collector = scenario
+    other = replace(FUND, id=2, isin="ES0123456789")
+    other_source = replace(FIRST, association=replace(FIRST.association, id=12, fund_id=2))
+    other_quote = replace(QUOTE, isin=other.isin)
+    data.get_collection_targets.return_value = (
+        CollectionTarget(FUND, (FIRST,), None),
+        CollectionTarget(other, (other_source,), None),
+    )
+    first.get_latest_nav.side_effect = [
+        IncompleteRead(b"partial", 1), other_quote, QUOTE, other_quote,
+    ]
+
+    collector.collect_once()
+
+    data.save_nav.assert_called_once_with(other, other_source.association, other_quote)
+    assert f"No se pudo consultar {FUND.isin} en first (IncompleteRead)." in caplog.messages
+
+    collector.collect_once()
+
+    assert data.save_nav.call_args_list == [
+        call(other, other_source.association, other_quote),
+        call(FUND, FIRST.association, QUOTE),
+        call(other, other_source.association, other_quote),
+    ]
 
 
 def test_no_guarda_una_fecha_anterior_a_la_ultima_almacenada(scenario):

@@ -1,6 +1,6 @@
 """Integra code/services/nav_collector.py con el crawler y PostgreSQL reales.
 
-Recorre catálogo, parseo del HTML capturado, selección y persistencia; repetir
+Recorre catálogo, parseo del HTML, descarte de fechas futuras y persistencia; repetir
 la ronda conserva una única fila. Solo sustituye HTTP. No consulta la web real
 ni verifica temporización, señales o despliegue Docker. Usa tablas temporales.
 """
@@ -45,7 +45,12 @@ def test_dos_rondas_guardan_una_sola_vez_la_ultima_valoracion_del_html(
     response = MagicMock()
     response.headers = Message()
     response.headers["Content-Type"] = "text/html; charset=utf-8"
-    response.read.return_value = fixture_path.read_bytes()
+    # Un punto futuro no debe desplazar la última valoración real de la captura.
+    html = fixture_path.read_bytes()
+    assert b"var fondo = [" in html
+    response.read.return_value = html.replace(
+        b"var fondo = [", b'var fondo = [["01/01/2099",99.99],', 1
+    )
     response.__enter__.return_value = response
     monkeypatch.setattr(quefondos_crawler, "urlopen", Mock(return_value=response))
     collector = NavCollector(data, {"quefondos": quefondos_crawler.QuefondosCrawler()})

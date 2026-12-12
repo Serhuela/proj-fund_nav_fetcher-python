@@ -1,4 +1,4 @@
-# Publica en Docker Hub y despliega en Bigoci tras cada push a main.
+# Tras cada push a main, ejecuta las unitarias, y si procede, publica en Docker Hub y despliega en Bigoci.
 name: Build and Deploy Fund NAV Fetcher
 
 on:
@@ -15,7 +15,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  unit-tests:
+    uses: ./.github/workflows/unit-tests.yaml
+
   build-docker-image:
+    needs: unit-tests
     # Etiqueta del runner utilizada por CR2F para la máquina Bigoci.
     runs-on: bigoci
     timeout-minutes: 30

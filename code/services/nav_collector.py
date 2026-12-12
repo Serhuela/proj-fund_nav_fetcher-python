@@ -1,6 +1,7 @@
 """Coordina una ronda de consulta de proveedores y guardado de valoraciones."""
 
 from collections.abc import Mapping
+from http.client import HTTPException
 from threading import Event
 
 from models.collection_target import CollectionSource, CollectionTarget
@@ -139,7 +140,8 @@ class NavCollector:
 
         Returns:
             Valoración recibida, o None si falta el crawler o falla la consulta
-            por un error de red o de datos. Los fallos se registran como avisos.
+            por un error de red, de protocolo HTTP o de datos. Los fallos se
+            registran como avisos.
         """
         code = collection_source.source.code
         crawler = self._crawlers.get(code)
@@ -151,7 +153,7 @@ class NavCollector:
             quote = crawler.get_latest_nav(fund.isin)
             if quote.isin != fund.isin or quote.currency != fund.currency:
                 raise ValueError("El ISIN o la divisa no corresponden al fondo.")
-        except (OSError, ValueError) as error:
+        except (OSError, HTTPException, ValueError) as error:
             logger.warning(
                 f"No se pudo consultar {fund.isin} en {code} "
                 f"({type(error).__name__})."
