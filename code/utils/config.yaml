@@ -1,5 +1,5 @@
 # Parámetros de ejecución. No almacenar secretos en este fichero.
-# APP_ENV selecciona development o production.
+# Perfil: argumento environment > APP_ENV > development.
 # Las variables de entorno sobrescriben los valores aquí presentes.
 default:
   # Opciones comunes; un perfil puede sobrescribirlas si lo necesita.
@@ -13,6 +13,8 @@ default:
 development:
   database:
     name: psql_ddbb_dev_fund_nav
+    deploy_user: psql_user_dev_fund_nav_deploy
+    bot_user: psql_user_dev_fund_nav_bot
   collection:
     # Espera después de cada ronda de recogida, en segundos.
     interval_seconds: 5
@@ -20,6 +22,8 @@ development:
 production:
   database:
     name: psql_ddbb_pro_fund_nav
+    deploy_user: psql_user_pro_fund_nav_deploy
+    bot_user: psql_user_pro_fund_nav_bot
   collection:
     # Seis horas entre el fin de una ronda y el inicio de la siguiente.
     interval_seconds: 21600

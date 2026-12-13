@@ -30,7 +30,7 @@ def runtime(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("COLLECTION__INTERVAL_SECONDS", "5")
-    monkeypatch.setenv("BBDD_BOT_USERNAME", "test_user")
+    monkeypatch.delenv("DATABASE__BOT_USER", raising=False)
     monkeypatch.setenv("BBDD_BOT_PASSWORD", "test_password")
     postgres = Mock()
     collector = Mock()
@@ -41,6 +41,25 @@ def runtime(monkeypatch):
     monkeypatch.setattr(application, "NavCollector", Mock(return_value=collector))
     monkeypatch.setattr(application, "Event", lambda: stop)
     return postgres, collector, stop
+
+
+@pytest.mark.parametrize(("profile", "user"), [
+    ("development", "psql_user_dev_fund_nav_bot"),
+    ("production", "psql_user_pro_fund_nav_bot"),
+])
+def test_bot_utiliza_el_usuario_del_perfil(runtime, monkeypatch, profile, user):
+    """El bot usa el rol DML del perfil y la contraseña de la terminal.
+
+    Args:
+        runtime: Dependencias simuladas.
+        monkeypatch: Selección del entorno.
+        profile: Perfil de configuración.
+        user: Usuario DML esperado.
+    """
+    monkeypatch.setenv("APP_ENV", profile)
+    application.run()
+    assert application.Postgres.call_args.kwargs["user"] == user
+    assert application.Postgres.call_args.kwargs["password"] == "test_password"
 
 
 def test_recoge_al_arrancar_y_cierra_la_conexion_antes_de_esperar(runtime):

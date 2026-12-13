@@ -9,7 +9,6 @@ services:
     stop_grace_period: 60s
     environment:
       APP_ENV: production
-      BBDD_BOT_USERNAME: ${BBDD_BOT_USERNAME:?Falta BBDD_BOT_USERNAME}
       BBDD_BOT_PASSWORD: ${BBDD_BOT_PASSWORD:?Falta BBDD_BOT_PASSWORD}
     logging:
       driver: json-file

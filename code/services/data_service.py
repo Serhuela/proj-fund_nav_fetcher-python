@@ -14,6 +14,7 @@ from repositories.data_sources_repository import DataSourcesRepository
 from repositories.fund_navs_repository import FundNavsRepository
 from repositories.fund_sources_repository import FundSourcesRepository
 from repositories.funds_repository import FundsRepository
+from services.initial_catalog import InitialCatalog
 from utils.custom_logging import get_logger
 
 
@@ -220,6 +221,37 @@ class DataService:
             f"y {skipped} omitida(s)."
         )
         return CatalogImportResult(inserted=inserted, skipped=skipped)
+
+    def initialize_catalog(
+        self, catalog: InitialCatalog,
+    ) -> dict[str, CatalogImportResult]:
+        """Carga y comprueba el catálogo inicial en una única transacción.
+
+        Args:
+            catalog: Fondos, proveedores y asociaciones validados antes del DDL.
+
+        Returns:
+            Recuentos de altas y omisiones por tabla.
+
+        Raises:
+            ValueError: Si faltan rutas, referencias o los datos no coinciden.
+            psycopg.Error: Si falla la lectura, la escritura o la confirmación.
+        """
+        try:
+            funds = self._funds.import_records(catalog.funds)
+            sources = self._data_sources.import_records(catalog.sources)
+            associations = self._resolve_fund_sources(catalog.routes)
+            routes = self._fund_sources.import_records(associations)
+            catalog.verify(self._funds.get_collection_targets())
+            self._postgres.commit()
+        except Exception:
+            self._postgres.rollback()
+            raise
+        return {
+            "funds": CatalogImportResult(*funds),
+            "data_sources": CatalogImportResult(*sources),
+            "fund_sources": CatalogImportResult(*routes),
+        }
 
     def _resolve_fund_sources(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Resuelve las referencias únicas en bloque y prepara las asociaciones.

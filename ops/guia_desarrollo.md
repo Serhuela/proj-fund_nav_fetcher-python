@@ -148,25 +148,6 @@ Eliminar las tablas y vistas ordinarias, conservando el esquema:
 python -m app.database_cli clear --schema nav
 ```
 
-## Probar la imagen Docker
-
-Con Docker instalado, construye la imagen local:
-
-```bash
-docker build -f ops/docker/Dockerfile -t fund-nav-fetcher:local .
-```
-
-Ejecuta contra desarrollo, con tablas, catálogo y credenciales DML preparados:
-
-```bash
-docker run --rm --init --stop-timeout 60 \
-  -e APP_ENV=development \
-  -e BBDD_BOT_USERNAME -e BBDD_BOT_PASSWORD fund-nav-fetcher:local
-```
-
-Aquí `APP_ENV=development` es necesario: la imagen selecciona producción por
-defecto. Ctrl+C detiene el contenedor.
-
 ## Terminar la sesión
 
 Si cargaste credenciales, sigue los pasos para

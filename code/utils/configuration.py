@@ -1,7 +1,7 @@
 """Carga parámetros YAML y variables de entorno sin registrar sus valores.
 
 La prioridad es: variables de entorno > perfil activo > perfil default.
-APP_ENV selecciona development o production; si falta, se usa development.
+Sin perfil explícito, APP_ENV selecciona el entorno y por defecto se usa development.
 """
 
 import os
@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 import yaml
+
+
+DEFAULT_CONFIG = Path(__file__).with_name("config.yaml")
 
 
 class Environment(str, Enum):
@@ -30,28 +33,30 @@ class Configuration:
         path: Ruta del YAML. Si se omite, usa APP_CONFIG_FILE o el config.yaml
             incluido junto a este módulo. Las rutas relativas parten del
             directorio de trabajo del proceso.
+        environment: Perfil explícito con prioridad sobre APP_ENV.
 
     Raises:
         OSError: Si no puede leerse el archivo solicitado.
-        ConfigurationError: Si la raíz del YAML no es un mapa o APP_ENV no es
-            uno de los entornos admitidos.
+        ConfigurationError: Si la raíz del YAML no es un mapa o el perfil
+            seleccionado no está admitido.
     """
 
-    def __init__(self, path: str | Path | None = None) -> None:
-        """Lee el YAML y combina default con el entorno indicado por APP_ENV.
+    def __init__(
+        self, path: str | Path | None = None, *, environment: Environment | None = None
+    ) -> None:
+        """Lee el YAML y combina default con el perfil seleccionado.
 
         Args:
             path: Ruta explícita; si es None, usa APP_CONFIG_FILE o el YAML
                 incluido junto al módulo. Las rutas relativas parten del cwd.
+            environment: Perfil explícito. Si se omite, se utiliza APP_ENV.
 
         Raises:
             OSError: Si no puede leerse el fichero.
             UnicodeError: Si su contenido no puede decodificarse como UTF-8.
             ConfigurationError: Si el YAML o el entorno no son válidos.
         """
-        selected_path = path if path is not None else os.environ.get(
-            "APP_CONFIG_FILE", Path(__file__).with_name("config.yaml")
-        )
+        selected_path = path if path is not None else os.environ.get("APP_CONFIG_FILE", DEFAULT_CONFIG)
         self._source_path = Path(selected_path).resolve()
         try:
             with self._source_path.open(encoding="utf-8") as stream:
@@ -64,7 +69,7 @@ class Configuration:
         if not isinstance(data, dict):
             raise ConfigurationError("La raíz del YAML debe ser un mapa de parámetros.")
 
-        environment_value = os.environ.get("APP_ENV", Environment.DEVELOPMENT.value)
+        environment_value = environment or os.environ.get("APP_ENV", Environment.DEVELOPMENT.value)
         try:
             self._environment = Environment(environment_value)
         except ValueError:
@@ -104,7 +109,7 @@ class Configuration:
 
     @property
     def environment(self) -> Environment:
-        """Devuelve el entorno enumerado seleccionado mediante APP_ENV."""
+        """Devuelve el perfil explícito o, en su defecto, el de APP_ENV o desarrollo."""
         return self._environment
 
     def get(
@@ -113,6 +118,7 @@ class Configuration:
         default: Any = None,
         *,
         env_var: str | None = None,
+        use_env: bool = True,
         cast: Callable[[Any], Any] | None = None,
         required: bool = False,
     ) -> Any:
@@ -123,6 +129,7 @@ class Configuration:
             default: Valor usado si la ruta no existe en el YAML ni en el entorno.
             env_var: Nombre de entorno alternativo. Por defecto se transforma
                 database.schema en DATABASE__SCHEMA.
+            use_env: Si es False, lee el valor del YAML sin sobrescrituras.
             cast: Conversión opcional, por ejemplo int o float. Para booleanos
                 acepta bool con true/false, yes/no, on/off o 1/0.
             required: Rechaza valores ausentes, nulos o cadenas vacías.
@@ -136,7 +143,7 @@ class Configuration:
                 conversión por ValueError o TypeError. No incluye su valor.
         """
         variable = env_var if env_var is not None else key.upper().replace(".", "__")
-        if variable in os.environ:
+        if use_env and variable in os.environ:
             value = os.environ[variable]
         else:
             value = self._data

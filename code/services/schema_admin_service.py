@@ -75,6 +75,29 @@ class SchemaAdminService:
             raise
         logger.info(f"Creación de {self._schema}.{table} confirmada.")
 
+    def initialize_tables(self) -> bool:
+        """Crea las tablas solo si faltan todas, sin modificar las existentes.
+
+        Returns:
+            True si se crearon las cuatro tablas, False si ya existían.
+
+        Raises:
+            ValueError: Si el esquema está incompleto o el SQL no es válido.
+            OSError: Si no se puede leer un script.
+            psycopg.Error: Si falla la inspección o la creación.
+        """
+        try:
+            existing = [name for name, repo in self._repositories.items() if repo.table_exists()]
+        finally:
+            self._postgres.rollback()
+        if not existing:
+            self.create_all_tables()
+            return True
+        if len(existing) != len(self._repositories):
+            missing = sorted(set(self._repositories) - set(existing))
+            raise ValueError(f"Esquema incompleto. Faltan tablas: {', '.join(missing)}.")
+        return False
+
     def create_all_tables(self) -> None:
         """Crea todas las tablas del proyecto en una única transacción.
 

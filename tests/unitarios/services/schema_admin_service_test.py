@@ -35,6 +35,35 @@ def service():
     return SchemaAdminService(postgres, schema="test_schema"), postgres
 
 
+def test_inicializacion_rechaza_esquema_parcial(service):
+    """Un esquema incompleto no se modifica.
+
+    Args:
+        service: Servicio y conexión simulada.
+    """
+    admin, postgres = service
+    postgres.execute.side_effect = [
+        {"table_exists": exists} for exists in (True, True, False, False)
+    ]
+    with pytest.raises(ValueError, match="Esquema incompleto"):
+        admin.initialize_tables()
+    postgres.execute_script.assert_not_called()
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_inicializacion_solo_crea_si_faltan_todas(service, exists):
+    """Distingue una instalación nueva de una repetición.
+
+    Args:
+        service: Servicio y conexión simulada.
+        exists: Presencia de las cuatro tablas.
+    """
+    admin, postgres = service
+    postgres.execute.return_value = {"table_exists": exists}
+    assert admin.initialize_tables() is not exists
+    assert postgres.execute_script.call_count == (0 if exists else 4)
+
+
 def test_unknown_table_never_touches_database(service):
     """Rechaza la creación de una tabla desconocida sin acceder a PostgreSQL.
 

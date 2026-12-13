@@ -74,11 +74,12 @@ jobs:
         env:
           DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
           DOCKER_HUB_TOKEN: ${{ secrets.DOCKER_HUB_TOKEN }}
+          BBDD_BOT_PASSWORD: ${{ secrets.BBDD_BOT_PASSWORD }}
         with:
           host: ${{ secrets.REMOTE_HOST }}
           username: ${{ secrets.REMOTE_USER }}
           key: ${{ secrets.REMOTE_SSH_KEY }}
-          envs: DOCKER_HUB_USERNAME,DOCKER_HUB_TOKEN
+          envs: DOCKER_HUB_USERNAME,DOCKER_HUB_TOKEN,BBDD_BOT_PASSWORD
           command_timeout: 8m
           script: |
             set -eu

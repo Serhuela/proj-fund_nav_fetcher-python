@@ -1,20 +1,27 @@
-"""Comandos manuales de desarrollo que componen los servicios de base de datos."""
+"""Inicialización de bases de datos y administración de desarrollo."""
 
 import argparse
 import csv
+import os
+import warnings
 from contextlib import ExitStack
+from getpass import GetPassWarning, getpass
 from pathlib import Path
 
+import psycopg
+
+from app.catalog_csv import read_csv, read_initial_catalog
+from database.access import verify_access, verify_table_access
 from database.postgres import Postgres
 from services.data_service import DataService
 from services.schema_admin_service import SchemaAdminService
-from utils.configuration import Configuration, Environment
+from utils.configuration import DEFAULT_CONFIG, Configuration, Environment
 from utils.custom_logging import get_logger
 
 
 logger = get_logger(__name__)
 
-DEVELOPMENT_DATABASE = "psql_ddbb_dev_fund_nav"
+CATALOG_DIR = Path(__file__).resolve().parents[2] / "rsc" / "first_mvp"
 TABLES = ("funds", "data_sources", "fund_sources", "fund_navs")
 
 
@@ -32,7 +39,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         SystemExit: Si se solicita la ayuda o los argumentos no son válidos.
     """
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.set_defaults(environment=None, schema=None)
     subparsers = parser.add_subparsers(dest="operation", required=True)
+    development = subparsers.add_parser("init-development", help="Inicializar desarrollo.")
+    development.set_defaults(environment=Environment.DEVELOPMENT)
+    production = subparsers.add_parser("init-production", help="Inicializar producción.")
+    production.set_defaults(environment=Environment.PRODUCTION)
 
     create = subparsers.add_parser("create", help="Crear una tabla desde data_model/.")
     create.add_argument("table", choices=TABLES)
@@ -53,62 +65,124 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _connect(prefix: str, schema: str | None) -> tuple[Postgres, str]:
-    """Conecta solo a desarrollo usando explícitamente el rol solicitado.
+def _destination(config: Configuration, args: argparse.Namespace) -> str:
+    """Valida el destino antes de pedir contraseñas o abrir conexiones.
 
     Args:
-        prefix: Prefijo BBDD_BOT o BBDD_DEPLOY de las variables de credenciales.
-        schema: Esquema solicitado; si es None, se obtiene de la configuración.
+        config: Configuración efectiva del comando.
+        args: Perfil explícito de inicialización o esquema de desarrollo.
 
     Returns:
-        Conexión abierta y esquema validado; el llamador debe cerrar la conexión.
+        Esquema autorizado para esta operación.
 
     Raises:
-        ValueError: Si el entorno, la base o el esquema no están admitidos.
-        utils.configuration.ConfigurationError: Si faltan parámetros o son inválidos.
-        OSError: Si no se puede leer el fichero de configuración.
-        psycopg.Error: Si no puede abrirse la conexión PostgreSQL.
+        ValueError: Si el perfil, la base, el esquema o el modo SSL no son válidos.
     """
-    config = Configuration()
-    if config.environment != Environment.DEVELOPMENT:
-        raise ValueError("Estos comandos solo admiten APP_ENV=development.")
     database = config.get("database.name", required=True)
-    if database != DEVELOPMENT_DATABASE:
-        raise ValueError(f"Estos comandos solo admiten la base {DEVELOPMENT_DATABASE}.")
-    selected_schema = schema if schema is not None else config.get("database.schema", required=True)
-    if (
-        not selected_schema or selected_schema == "public"
-        or selected_schema == "information_schema" or selected_schema.startswith("pg_")
-    ):
-        raise ValueError("No se admite un esquema vacío, public ni esquemas de sistema.")
+    # El destino autorizado procede del YAML del proyecto, no de la terminal.
+    reference = Configuration(DEFAULT_CONFIG, environment=config.environment)
+    expected = reference.get("database.name", use_env=False, required=True)
+    if args.environment is not None:
+        initial_schema = reference.get("database.schema", use_env=False, required=True)
+        if (
+            database != expected
+            or config.get("database.schema") != initial_schema
+            or config.get("database.sslmode") not in ("require", "verify-ca", "verify-full")
+        ):
+            raise ValueError(f"{args.operation} requiere {expected}.{initial_schema} y conexión SSL.")
+        return initial_schema
 
-    postgres = Postgres(
+    if config.environment != Environment.DEVELOPMENT or database != expected:
+        raise ValueError("Operación restringida a la base de desarrollo de config.yaml.")
+    schema = args.schema if args.schema is not None else config.get("database.schema", required=True)
+    if not schema or schema in ("public", "information_schema") or schema.startswith("pg_"):
+        raise ValueError("No se admite un esquema vacío, public ni esquemas de sistema.")
+    return schema
+
+
+def _credentials(config: Configuration, *, ddl: bool) -> tuple[str, str]:
+    """Lee el usuario del perfil y obtiene la contraseña del rol correspondiente.
+
+    Args:
+        config: Perfil validado para la operación.
+        ddl: True para administrar tablas, False para operar con datos.
+
+    Returns:
+        Usuario y contraseña para la conexión.
+
+    Raises:
+        ValueError: Si falta el usuario o la contraseña.
+        GetPassWarning: Si la terminal no permite ocultar la contraseña.
+        EOFError: Si se interrumpe la entrada.
+    """
+    key = "database.deploy_user" if ddl else "database.bot_user"
+    user = config.get(key, required=True)
+    if config.environment == Environment.PRODUCTION:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            password = getpass(f"Contraseña de {user}: ")
+        if not password:
+            raise ValueError("La contraseña no puede estar vacía.")
+    else:
+        variable = "BBDD_DEPLOY_PASSWORD" if ddl else "BBDD_BOT_PASSWORD"
+        password = os.environ.get(variable)
+        if not password:
+            raise ValueError(f"Falta la contraseña de desarrollo: {variable}.")
+    return user, password
+
+
+def _connect(config: Configuration, stack: ExitStack, *, ddl: bool, initialize: bool) -> Postgres:
+    """Abre la conexión del rol solicitado y programa su cierre al terminar el comando.
+
+    Args:
+        config: Configuración del destino autorizado.
+        stack: Gestiona el cierre incluso si falla la comprobación de permisos.
+        ddl: True para el administrador y False para el bot.
+        initialize: Comprueba los permisos del esquema antes de inicializar.
+
+    Returns:
+        Conexión registrada para la duración del comando.
+
+    Raises:
+        ValueError: Si faltan credenciales o no coinciden el destino o los permisos.
+        GetPassWarning: Si la terminal no permite ocultar la contraseña.
+        EOFError: Si se interrumpe la entrada.
+        psycopg.Error: Si falla la conexión o su validación.
+    """
+    user, password = _credentials(config, ddl=ddl)
+    database = config.get("database.name", required=True)
+    options = "-c lock_timeout=5000"
+    if initialize:
+        options = f"{options} -c statement_timeout=30000"
+    db = Postgres(
         host=config.get("database.host", required=True),
         port=config.get("database.port", cast=int, required=True),
         dbname=database,
-        user=config.get("database.username", env_var=f"{prefix}_USERNAME", required=True),
-        password=config.get("database.password", env_var=f"{prefix}_PASSWORD", required=True),
+        user=user,
+        password=password,
         sslmode=config.get("database.sslmode", required=True),
         connect_timeout=config.get("database.connect_timeout", cast=int, required=True),
-        options="-c lock_timeout=5000",
+        options=options,
     )
-    return postgres, selected_schema
+    stack.callback(db.close)
+    if initialize:
+        verify_access(db, database, user, config.get("database.schema", required=True), ddl=ddl)
+    return db
 
 
-def _confirm(schema: str, action: str) -> bool:
-    """Exige escribir el destino completo antes de limpiar objetos o filas.
+def _confirm(target: str, action: str) -> bool:
+    """Exige escribir el destino antes de inicializar, vaciar o eliminar tablas.
 
     Args:
-        schema: Esquema de desarrollo que se muestra como destino.
-        action: Descripción de la operación que se solicita confirmar.
+        target: Base y esquema de destino.
+        action: Descripción de la operación.
 
     Returns:
-        True si se escribe exactamente el destino; False si no coincide.
+        True si la confirmación coincide exactamente con el destino.
 
     Raises:
-        EOFError: Si se cierra la entrada antes de recibir la confirmación.
+        EOFError: Si se cierra la entrada antes de confirmar.
     """
-    target = f"{DEVELOPMENT_DATABASE}.{schema}"
     logger.info(f"{action} Destino: {target}.")
     if input(f"Escribe {target} para confirmar: ") != target:
         logger.info("Operación cancelada.")
@@ -116,91 +190,86 @@ def _confirm(schema: str, action: str) -> bool:
     return True
 
 
-def _read_csv(path: Path) -> tuple[list[str], list[tuple[str | None, ...]]]:
-    """Lee un CSV UTF-8 y prepara sus valores sin acceder a PostgreSQL.
+def _run(args: argparse.Namespace) -> None:
+    """Prepara los datos de entrada y ejecuta el comando con conexiones dedicadas.
 
     Args:
-        path: Fichero con cabecera, separador coma y comillas dobles.
-
-    Returns:
-        Cabecera y filas en su orden original. Los campos vacíos representan None;
-        el resto conserva su texto para que PostgreSQL aplique el tipo del destino.
+        args: Argumentos validados por el analizador de la CLI.
 
     Raises:
-        ValueError: Si la cabecera o el número de columnas no son válidos.
-        OSError: Si no puede leerse el fichero.
-        UnicodeError: Si el contenido no es UTF-8.
-        csv.Error: Si el lector no puede interpretar el CSV.
+        ValueError: Si los datos, el destino o los permisos no son válidos.
+        OSError: Si no se puede leer un archivo.
+        csv.Error: Si falla la lectura del catálogo.
+        EOFError: Si se interrumpe la entrada.
+        GetPassWarning: Si no se puede ocultar la contraseña.
+        psycopg.Error: Si falla una operación de base de datos.
     """
-    with path.open(encoding="utf-8-sig", newline="") as source:
-        reader = csv.DictReader(source)
-        columns = reader.fieldnames or []
-        if not columns or any(not column for column in columns) or len(set(columns)) != len(columns):
-            raise ValueError("El CSV necesita una cabecera con nombres únicos y no vacíos.")
-        if "id" in columns:
-            raise ValueError("No incluya id en el CSV: PostgreSQL lo genera.")
-        rows = []
-        for row in reader:
-            if None in row or any(value is None for value in row.values()):
-                raise ValueError("Todas las filas CSV deben tener las columnas de la cabecera.")
-            rows.append(tuple(row[column] if row[column] != "" else None for column in columns))
-    return columns, rows
+    config = Configuration(environment=args.environment)
+    schema = _destination(config, args)
+    target = f"{config.get('database.name')}.{schema}"
+    catalog = None
+    if args.environment is not None:
+        catalog = read_initial_catalog(CATALOG_DIR)
+        host = config.get("database.host", required=True)
+        port = config.get("database.port", cast=int, required=True)
+        logger.info(f"Servidor: {host}:{port}")
+        logger.info(
+            f"Fondos: {len(catalog.funds)}. Proveedores: {len(catalog.sources)}. "
+            f"Asociaciones: {len(catalog.routes)}."
+        )
+        if not _confirm(target, "Inicializar tablas y catálogo."):
+            return
+    elif args.operation == "truncate":
+        if not _confirm(target, f"Se vaciarán estas tablas: {', '.join(args.tables)}"):
+            return
+    elif args.operation == "clear":
+        if not _confirm(target, "Se eliminarán las tablas y vistas. Se conservará el esquema."):
+            return
+
+    with ExitStack() as stack:
+        deploy = _connect(config, stack, ddl=True, initialize=catalog is not None)
+        bot = _connect(config, stack, ddl=False, initialize=catalog is not None)
+        admin = SchemaAdminService(deploy, schema=schema)
+        data = DataService(bot, schema=schema)
+        if catalog is not None:
+            if not admin.initialize_tables():
+                logger.info("Las cuatro tablas ya existen.")
+            verify_table_access(bot, schema, TABLES)
+            results = data.initialize_catalog(catalog)
+            for table, result in results.items():
+                logger.info(f"{table}: {result.inserted} altas, {result.skipped} omisiones.")
+            logger.info(f"Catálogo verificado: {len(catalog.routes)} asociaciones activas.")
+        elif args.operation == "load":
+            columns, rows = read_csv(args.csv_file)
+            data.import_catalog(args.table, columns, rows)
+        elif args.operation == "create":
+            admin.create_table(args.table)
+        elif args.operation == "truncate":
+            admin.truncate_tables(args.tables)
+        elif args.operation == "clear":
+            admin.clear_tables_and_views()
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Prepara ambos servicios y ejecuta la operación solicitada.
-
-    Abre una conexión con BBDD_BOT para DataService y otra con BBDD_DEPLOY para
-    SchemaAdminService. Requiere ambas credenciales para cualquier operación.
-    Cierra las conexiones abiertas incluso si falla la preparación o ejecución.
+    """Ejecuta la CLI sin exponer los mensajes del controlador de base de datos.
 
     Args:
-        argv: Argumentos del comando. Si es None, usa los recibidos al ejecutar
-            el programa.
+        argv: Argumentos del comando o None para leer la línea de comandos.
+
+    Raises:
+        SystemExit: Si se solicita ayuda, falla la operación o se interrumpe la entrada.
     """
-    args = parse_args(argv)
-
-    with ExitStack() as connections:
-        bot_postgres, schema = _connect("BBDD_BOT", args.schema)
-        connections.callback(bot_postgres.close)
-        deploy_postgres, _ = _connect("BBDD_DEPLOY", schema)
-        connections.callback(deploy_postgres.close)
-
-        data_service = DataService(bot_postgres, schema=schema)
-        schema_admin_service = SchemaAdminService(deploy_postgres, schema=schema)
-
-        if args.operation == "load":
-            columns, rows = _read_csv(args.csv_file)
-            result = data_service.import_catalog(args.table, columns, rows)
-            logger.info(f"Añadidas: {result.inserted}; omitidas: {result.skipped}.")
-            return
-
-        if args.operation == "create":
-            schema_admin_service.create_table(args.table)
-            logger.info(f"Tabla creada: {schema}.{args.table}")
-            return
-
-        if args.operation == "truncate":
-            tables = ", ".join(args.tables)
-            action = f"Se vaciarán estas tablas: {tables}"
-            if not _confirm(schema, action):
-                return
-            schema_admin_service.truncate_tables(args.tables)
-            logger.info("Tablas vaciadas; estructura conservada.")
-            return
-
-        if args.operation == "clear":
-            action = (
-                "Se eliminarán las tablas y vistas del esquema. "
-                "El esquema y sus permisos se conservarán."
-            )
-            if not _confirm(schema, action):
-                return
-            tables, views = schema_admin_service.clear_tables_and_views()
-            logger.info(f"Eliminadas: {tables} tablas y {views} vistas.")
-            return
-
-        raise ValueError(f"Operación no admitida: {args.operation}.")
+    try:
+        _run(parse_args(argv))
+    except (GetPassWarning, EOFError, KeyboardInterrupt):
+        logger.warning("Operación interrumpida. Usa una terminal interactiva.")
+        raise SystemExit(1) from None
+    except psycopg.Error as error:
+        logger.error(f"Error de PostgreSQL: {type(error).__name__}.")
+        raise SystemExit(1) from None
+    except (ValueError, OSError, csv.Error) as error:
+        logger.error(f"Operación fallida: {error}")
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

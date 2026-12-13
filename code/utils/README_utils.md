@@ -23,8 +23,11 @@ Los parámetros se resuelven en este orden de prioridad:
 2. Perfil activo (`development` o `production`) del YAML.
 3. Valores comunes de la sección `default` del mismo YAML.
 
-`APP_ENV` selecciona el perfil; por defecto se usa `development` (excepto en producción que ya lo fija el dockerfile en `production`). La configuración
-está en `config.yaml`; `APP_CONFIG_FILE` permite indicar otra ruta.
+El argumento `environment` de `Configuration` tiene prioridad sobre `APP_ENV`.
+Si faltan ambos, se usa `development`. Elegir un perfil explícito no anula
+las variables de cada parámetro, como `DATABASE__HOST`.
+
+La configuración está en `config.yaml`; `APP_CONFIG_FILE` permite indicar otra ruta.
 
 ```python
 from utils.configuration import Configuration

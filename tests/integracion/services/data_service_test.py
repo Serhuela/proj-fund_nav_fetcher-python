@@ -16,12 +16,13 @@ import pytest
 from psycopg import errors, sql
 from psycopg.pq import TransactionStatus
 
-from app.database_cli import _read_csv
+from app.catalog_csv import read_csv, read_initial_catalog
 from models.nav_quote import NavQuote
 from services.data_service import CatalogImportResult, DataService
 
 
 pytestmark = pytest.mark.integration
+MVP_DIRECTORY = Path(__file__).resolve().parents[3] / "rsc" / "first_mvp"
 
 
 # --- Resolver asociaciones. ---
@@ -76,10 +77,9 @@ def test_import_mvp_csv_files_and_repeat_without_changes(postgres_with_tables_in
         postgres_with_tables_in_temporary_schema: Conexión con las cuatro tablas temporales vacías.
     """
     service = DataService(postgres_with_tables_in_temporary_schema, schema="pg_temp")
-    catalog = Path(__file__).resolve().parents[3] / "rsc" / "first_mvp"
     tables = ("funds", "data_sources", "fund_sources")
     for table in tables:
-        columns, rows = _read_csv(catalog / f"{table}.csv")
+        columns, rows = read_csv(MVP_DIRECTORY / f"{table}.csv")
         result = service.import_catalog(table, columns, rows)
         assert result == CatalogImportResult(inserted=1, skipped=0)
     # El commit de la importación debe conservar los datos tras otro rollback.
@@ -94,8 +94,92 @@ def test_import_mvp_csv_files_and_repeat_without_changes(postgres_with_tables_in
         "nav_url": "https://www.quefondos.com/es/fondos/ficha/index.html?isin=ES0152769032",
     }]
     for table in tables:
-        columns, rows = _read_csv(catalog / f"{table}.csv")
+        columns, rows = read_csv(MVP_DIRECTORY / f"{table}.csv")
         assert service.import_catalog(table, columns, rows) == CatalogImportResult(0, 1)
+
+
+# --- Inicializar el catálogo completo desde los tres CSV del MVP. ---
+
+
+def test_catalogo_inicial_crea_una_ruta_sin_valoraciones(postgres_with_tables_in_temporary_schema):
+    """La primera carga registra el fondo, el proveedor y su asociación, pero ningún NAV.
+
+    Args:
+        postgres_with_tables_in_temporary_schema: Conexión con tablas temporales vacías.
+    """
+    postgres = postgres_with_tables_in_temporary_schema
+    service = DataService(postgres, schema="pg_temp")
+    catalog = read_initial_catalog(MVP_DIRECTORY)
+
+    result = service.initialize_catalog(catalog)
+
+    assert result["funds"] == CatalogImportResult(inserted=1, skipped=0)
+    assert result["data_sources"] == CatalogImportResult(inserted=1, skipped=0)
+    assert result["fund_sources"] == CatalogImportResult(inserted=1, skipped=0)
+    assert postgres.fetch_all("SELECT * FROM pg_temp.fund_navs") == []
+
+
+def test_catalogo_inicial_no_duplica_datos_al_repetir_la_carga(postgres_with_tables_in_temporary_schema):
+    """La segunda carga omite los tres registros ya existentes.
+
+    Args:
+        postgres_with_tables_in_temporary_schema: Conexión con tablas temporales vacías.
+    """
+    postgres = postgres_with_tables_in_temporary_schema
+    service = DataService(postgres, schema="pg_temp")
+    catalog = read_initial_catalog(MVP_DIRECTORY)
+    service.initialize_catalog(catalog)
+
+    result = service.initialize_catalog(catalog)
+
+    assert result["funds"] == CatalogImportResult(inserted=0, skipped=1)
+    assert result["data_sources"] == CatalogImportResult(inserted=0, skipped=1)
+    assert result["fund_sources"] == CatalogImportResult(inserted=0, skipped=1)
+    assert postgres.fetch_all("SELECT isin FROM pg_temp.funds") == [{"isin": "ES0152769032"}]
+    assert postgres.fetch_all("SELECT code FROM pg_temp.data_sources") == [{"code": "quefondos"}]
+    assert postgres.fetch_all("SELECT priority FROM pg_temp.fund_sources") == [{"priority": 1}]
+
+
+def test_catalogo_inicial_revierte_toda_la_carga_si_falla_la_asociacion(
+    postgres_with_tables_in_temporary_schema,
+):
+    """Si falla la tercera inserción, no deben quedar ni el fondo ni el proveedor.
+
+    Args:
+        postgres_with_tables_in_temporary_schema: Conexión con tablas temporales vacías.
+    """
+    postgres = postgres_with_tables_in_temporary_schema
+    service = DataService(postgres, schema="pg_temp")
+    catalog = read_initial_catalog(MVP_DIRECTORY)
+
+    # PostgreSQL exige prioridad positiva. Solo se altera la copia en memoria.
+    catalog.routes[0]["priority"] = "0"
+    with pytest.raises(errors.CheckViolation):
+        service.initialize_catalog(catalog)
+
+    assert postgres.fetch_all("SELECT * FROM pg_temp.funds") == []
+    assert postgres.fetch_all("SELECT * FROM pg_temp.data_sources") == []
+    assert postgres.fetch_all("SELECT * FROM pg_temp.fund_sources") == []
+
+
+def test_catalogo_inicial_rechaza_un_cambio_de_divisa_sin_sobrescribir(
+    postgres_with_tables_in_temporary_schema,
+):
+    """Una carga en USD para el mismo ISIN debe conservar la divisa original en EUR.
+
+    Args:
+        postgres_with_tables_in_temporary_schema: Conexión con tablas temporales vacías.
+    """
+    postgres = postgres_with_tables_in_temporary_schema
+    service = DataService(postgres, schema="pg_temp")
+    catalog = read_initial_catalog(MVP_DIRECTORY)
+    service.initialize_catalog(catalog)
+
+    catalog.funds[0]["currency"] = "USD"
+    with pytest.raises(ValueError, match="difiere"):
+        service.initialize_catalog(catalog)
+
+    assert postgres.fetch_all("SELECT currency FROM pg_temp.funds") == [{"currency": "EUR"}]
 
 
 # --- Importar ficheros: 3. Revertir una carga fallida sin dejar filas parciales. ---

@@ -47,7 +47,7 @@ Copia cada ID como clave de su entrada correspondiente en `bitwarden_items.json`
 ## Al terminar
 
 ```bash
-unset BBDD_DEPLOY_USERNAME BBDD_DEPLOY_PASSWORD BBDD_BOT_USERNAME BBDD_BOT_PASSWORD
+unset BBDD_DEPLOY_PASSWORD BBDD_BOT_PASSWORD
 bw lock
 unset BW_SESSION
 ```

@@ -1,15 +1,10 @@
-# Credenciales
+# Credenciales de GitHub Actions
 
-En esta carpeta se encuentran la lista de secretos necesarios para GitHub
-Actions y el script interactivo para sincronizarlos con este repositorio.
+Inventario de secretos del despliegue y script interactivo para cargarlos en
+GitHub Actions. La lista de nombres y descripciones está en
+[github_actions_secrets.json](github_actions_secrets.json).
 
-La lista completa, con el nombre, la descripción y el tipo de cada secreto, está en
-`github_actions_secrets.json`. El script ofrece borrar los secretos de Actions
-del repositorio que no figuren en la lista, incluidos los nombres que retires.
-La confirmación general tiene «no» por defecto (Enter cancela el borrado).
-Si aceptas, pregunta por cada secreto con «sí» por defecto (Enter lo elimina);
-puedes responder «n» para conservarlo. Los secretos de organización, entornos, Dependabot y
-Codespaces quedan fuera de esta sincronización.
+Su uso está en la [guía de producción](../guia_produccion.md#preparar-github-actions).
 
 Con GitHub CLI y `jq` instalados y una sesión con permisos para administrar secretos:
 

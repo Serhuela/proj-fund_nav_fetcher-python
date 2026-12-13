@@ -40,7 +40,7 @@ def run() -> None:
         "host": config.get("database.host", required=True),
         "port": config.get("database.port", cast=int, required=True),
         "dbname": config.get("database.name", required=True),
-        "user": config.get("database.username", env_var="BBDD_BOT_USERNAME", required=True),
+        "user": config.get("database.bot_user", required=True),
         "password": config.get("database.password", env_var="BBDD_BOT_PASSWORD", required=True),
         "sslmode": config.get("database.sslmode", required=True),
         "connect_timeout": config.get("database.connect_timeout", cast=int, required=True),
